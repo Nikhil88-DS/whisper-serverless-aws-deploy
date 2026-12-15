@@ -1,0 +1,40 @@
+version: 0.2
+
+env:
+  variables:
+    AWS_REGION: "us-east-1"
+    ECR_REPO_NAME: "whisper-lambda"
+    DOCKERHUB_USERNAME: "madison604"
+    DEPLOY_ENV: "dev"
+
+
+phases:
+  prebuild:
+    commands:
+      - export $(grep -v '#' deploy.env | xargs)
+      - export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+      - export ECR_URI = $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPO_NAME:$MODEL_TAG
+      - export LAMBDA_FUNCTION =whisper-transcribe-$DEPLOY_ENV
+      - aws ecr get-login-password --region $AWS_REGION | dockern login username --AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+      - aws ecr describe-repositories --repository-names $ECR_REPO_NAME --region $AWS_REGION 2>/dev/null || aws ecr create-repository --respository-name $ECR_REPO_NAME --region $AWS_REGION
+
+
+  build:
+    commands:
+       - docker pull $DOCKERHUB_USERNAME/$ECR_REPO_NAME:$MODEL_TAG
+       - docker tag $DOCKERHUB_USERNAME/$ECR_REPO_NAME:$MODEL_TAG $ECR_URI
+       - docker push $ECR_URI
+
+
+  post_build:
+    commands:
+      # ---- create or update lambda
+      - |
+        if aws lambda get-function --function-name $LAMBDA_FUNCTION --region $AWS_REGION 2>/dev/null; then
+          aws lambda update-function-code --function-name $LAMBDA_FUNCTION --image-uri $ECR_URI --region $AWS_REGION
+          aws lambda wait function-updated --function-name $LAMBDA_FUNCTION --region $AWS_REGION
+          aws lambda update-function-configuration --function-name $LAMBDA_FUNCTION --timeout 900 --memory-size 3008 --region $AWS_REGION
+        else
+          aws lambda create-function --function-name $LAMBDA_FUNCTION --package-type Image --code ImageUri=$ECR_URI --role $LAMBDA_ROLE_ARN --timeout 900 --memory-size 3008 --region $AWS_REGION
+          aws lambda wait function-active --function-name $LAMBDA_FUNCTION --region $AWS_REGION
+        fi 
