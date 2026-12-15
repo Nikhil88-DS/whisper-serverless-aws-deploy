@@ -7,28 +7,34 @@ env:
     DOCKERHUB_USERNAME: "madison604"
     DEPLOY_ENV: "dev"
 
-
 phases:
-  prebuild:
+  pre_build:
     commands:
       - export $(grep -v '#' deploy.env | xargs)
       - export AWS_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
-      - export ECR_URI = $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPO_NAME:$MODEL_TAG
-      - export LAMBDA_FUNCTION =whisper-transcribe-$DEPLOY_ENV
-      - aws ecr get-login-password --region $AWS_REGION | dockern login username --AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
-      - aws ecr describe-repositories --repository-names $ECR_REPO_NAME --region $AWS_REGION 2>/dev/null || aws ecr create-repository --respository-name $ECR_REPO_NAME --region $AWS_REGION
-
+      - export ECR_URI=$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPO_NAME:$MODEL_TAG
+      - export LAMBDA_FUNCTION=whisper-transcribe-$DEPLOY_ENV
+      - aws ecr get-login-password --region $AWS_REGION | docker login --username AWS --password-stdin $AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com
+      - aws ecr describe-repositories --repository-names $ECR_REPO_NAME --region $AWS_REGION 2>/dev/null || aws ecr create-repository --repository-name $ECR_REPO_NAME --region $AWS_REGION
 
   build:
     commands:
        - docker pull $DOCKERHUB_USERNAME/$ECR_REPO_NAME:$MODEL_TAG
        - docker tag $DOCKERHUB_USERNAME/$ECR_REPO_NAME:$MODEL_TAG $ECR_URI
-       - docker push $ECR_URI
+       - docker push $ECR_URI 
 
+
+
+       - docker pull 770324277004.dkr.ecr.us-east-1.amazonaws.com/whisper-lambda:$MODEL_TAG
+     # - docker pull public.ecr.aws/h7x3x3o0/whisper-lambda:$MODEL_TAG
+       - docker tag 770324277004.dkr.ecr.us-east-1.amazonaws.com/whisper-lambda:$MODEL_TAG $ECR_URI
+     # - docker tag public.ecr.aws/h7x3x3o0/whisper-lambda:$MODEL_TAG $ECR_URI
+       - docker push $ECR_URI
+     
 
   post_build:
     commands:
-      # ---- create or update lambda
+      # --- Lambda: create or update test my aimlgenai-psi---
       - |
         if aws lambda get-function --function-name $LAMBDA_FUNCTION --region $AWS_REGION 2>/dev/null; then
           aws lambda update-function-code --function-name $LAMBDA_FUNCTION --image-uri $ECR_URI --region $AWS_REGION
@@ -37,4 +43,4 @@ phases:
         else
           aws lambda create-function --function-name $LAMBDA_FUNCTION --package-type Image --code ImageUri=$ECR_URI --role $LAMBDA_ROLE_ARN --timeout 900 --memory-size 3008 --region $AWS_REGION
           aws lambda wait function-active --function-name $LAMBDA_FUNCTION --region $AWS_REGION
-        fi 
+        fi
